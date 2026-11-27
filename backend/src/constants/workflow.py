@@ -12,6 +12,11 @@ class RunStatus(StrEnum):
     FAILED = 'failed'
 
 
+class ShiftStatus(StrEnum):
+    OPEN = 'open'
+    CLOSED = 'closed'
+
+
 class Decision(StrEnum):
     APPROVED = 'approved'
     REJECTED = 'rejected'

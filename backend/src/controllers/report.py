@@ -1,5 +1,6 @@
 from fastapi.responses import Response
 
+from src.models.shift import Dispatch
 from src.services.reviews import review_info
 from src.services.runs import export_table, get_run, run_info
 from src.utils.csv_files import write_rows
@@ -7,8 +8,17 @@ from src.utils.csv_files import write_rows
 
 def report_detail(session, run_id, actor):
     run, review = get_run(session, run_id, actor)
+    dispatch = session.get(Dispatch, run_id)
+    dispatch_info = None
+    if dispatch is not None:
+        dispatch_info = {
+            'shift_id': dispatch.shift_id,
+            'dispatched_at': dispatch.dispatched_at,
+            'snapshot_tables': list(dispatch.snapshot['tables']),
+        }
     return {**run_info(run, review), 'result': run.result, 'error': run.error,
-            'review': review_info(review) if review else None}
+            'review': review_info(review) if review else None,
+            'dispatch': dispatch_info}
 
 
 def report_csv(session, run_id, key, actor):

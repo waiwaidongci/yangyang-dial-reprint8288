@@ -4,6 +4,7 @@ from sqlalchemy import select
 from src.constants.workflow import RunStatus
 from src.models.review import Review
 from src.models.run import Run
+from src.services.dispatches import require_dispatch_before_review
 from src.utils.time import utc_stamp
 
 
@@ -17,6 +18,7 @@ def submit(session, run_id, payload, actor):
         raise LookupError('找不到运行')
     if run.status != RunStatus.COMPLETED or session.get(Review, run_id):
         raise HTTPException(409, '仅可复核一次，且计算必须成功完成')
+    require_dispatch_before_review(session, run_id)
     review = Review(run_id=run_id, reviewer_id=actor.id, decision=payload.decision,
                     note=payload.note, created_at=utc_stamp())
     session.add(review)

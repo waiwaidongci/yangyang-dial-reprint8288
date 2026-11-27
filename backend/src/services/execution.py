@@ -1,13 +1,16 @@
 import json
 import logging
 
+from src.domain.binning import InfeasibleBins
 from src.domain.project import analyze
 
 
-def calculate(rows, settings):
+def calculate(rows, settings, locks=None):
     try:
-        result = analyze(rows, settings)
+        result = analyze(rows, settings, locks)
         json.dumps(result, ensure_ascii=False, allow_nan=False)
+    except InfeasibleBins as error:
+        return None, str(error)
     except ValueError as error:
         return None, str(error)
     except Exception:

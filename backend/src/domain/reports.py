@@ -1,5 +1,6 @@
 """Prepare scalar rows for the review screen and CSV export."""
 
+from .binning import BinPlan
 from .encoding import EncodedRow, History, smoothed_rate
 from .settings import FEATURES, FIELDS
 
@@ -15,9 +16,14 @@ TRACE_LABELS = {
     "ink_code_support": "油墨参考件数",
 }
 
+BIN_LABELS = {
+    "plate_code": ("plate_code_bin", "plate_code_bin_score", "印版档号", "印版档分"),
+    "ink_code": ("ink_code_bin", "ink_code_bin_score", "油墨档号", "油墨档分"),
+}
+
 
 def table(key: str, title: str, labels: dict[str, str], rows: list[dict]) -> dict:
-    return {"key": key, "title": title, "columns": list(labels), "labels": labels, "rows": rows}
+    return {"key": key, "title": title, "labels": labels, "columns": list(labels), "rows": rows}
 
 
 def trace_values(row: EncodedRow) -> dict:
@@ -29,6 +35,17 @@ def trace_values(row: EncodedRow) -> dict:
     return values
 
 
+def bin_values(row: EncodedRow, plans: dict[str, BinPlan]) -> dict:
+    values = {}
+    for field in FEATURES:
+        bin_key, score_key, _, _ = BIN_LABELS[field]
+        plan = plans[field]
+        label = plan.label_of(row.record[field])
+        values[bin_key] = label
+        values[score_key] = round(plan.bin_score[label], 6) if label is not None else None
+    return values
+
+
 def trace_table(key: str, title: str, rows: list[EncodedRow]) -> dict:
     labels = {**TRACE_LABELS, "reprint": FIELDS["reprint"]}
     return table(key, title, labels, [
@@ -36,8 +53,9 @@ def trace_table(key: str, title: str, rows: list[EncodedRow]) -> dict:
     ])
 
 
-def review_queue(rows: list[EncodedRow], threshold: float) -> tuple[dict, int]:
+def review_queue(rows: list[EncodedRow], threshold: float, plans: dict[str, BinPlan]) -> tuple[dict, int]:
     def queue_order(row: EncodedRow) -> tuple[bool, float, str]:
+        # Unseen categories first, then descending frozen plate encoding and record id.
         return (not row.has_fallback, -row.encodings["plate_code"].rate, row.record["id"])
 
     prioritized = 0
@@ -54,12 +72,36 @@ def review_queue(rows: list[EncodedRow], threshold: float) -> tuple[dict, int]:
             action = "常规抽检"
             reason = "印版编码低于优先复核线"
         prioritized += action != "常规抽检"
-        queue.append({"position": position, **trace_values(row), "action": action, "reason": reason})
-    labels = {"position": "交班顺序", **TRACE_LABELS, "action": "复核安排", "reason": "判定依据"}
+        queue.append({"position": position, **trace_values(row), **bin_values(row, plans),
+                      "action": action, "reason": reason})
+    labels = {
+        "position": "交班顺序", **TRACE_LABELS,
+        "plate_code_bin": "印版档号", "plate_code_bin_score": "印版档分",
+        "ink_code_bin": "油墨档号", "ink_code_bin_score": "油墨档分",
+        "action": "复核安排", "reason": "判定依据",
+    }
     return table("first_piece_queue", "印刷班首件复核名单", labels, queue), prioritized
 
 
-def frozen_codebook(history: History, weight: float) -> dict:
+def bin_scheme_table(plans: dict[str, BinPlan]) -> dict:
+    labels = {
+        "feature": "类别字段", "bin_no": "档号", "bin_score": "档分（加权均值）",
+        "code": "类别编号", "encoded_rate": "冻结平滑编码", "support": "历史件数",
+    }
+    rows = []
+    for field in FEATURES:
+        plan = plans[field]
+        for item in plan.items:
+            label = plan.label_by_code[item.code]
+            rows.append({
+                "feature": FIELDS[field], "bin_no": label,
+                "bin_score": round(plan.bin_score[label], 6),
+                "code": item.code, "encoded_rate": round(item.score, 6), "support": item.weight,
+            })
+    return table("bin_scheme", "冻结四档分档表", labels, rows)
+
+
+def frozen_codebook(history: History, weight: float, plans: dict[str, BinPlan]) -> dict:
     labels = {
         "feature": "类别字段",
         "code": "类别编号",
@@ -67,19 +109,25 @@ def frozen_codebook(history: History, weight: float) -> dict:
         "reprints": "历史返印件数",
         "reference_rate": "冻结历史返印率",
         "encoded_rate": "平滑编码",
+        "bin_no": "冻结档号",
+        "bin_score": "冻结档分",
     }
     rows = []
     for field in FEATURES:
+        plan = plans[field]
         rows.append({
             "feature": FIELDS[field], "code": "历史未见类别", "support": 0, "reprints": 0,
             "reference_rate": round(history.prior, 6), "encoded_rate": round(history.prior, 6),
+            "bin_no": None, "bin_score": None,
         })
         for (category_field, code), count in sorted(history.categories.items()):
             if category_field == field:
+                label = plan.label_by_code[code]
                 rows.append({
                     "feature": FIELDS[field], "code": code, "support": count.rows,
                     "reprints": count.positives, "reference_rate": round(history.prior, 6),
                     "encoded_rate": round(smoothed_rate(count, history.prior, weight), 6),
+                    "bin_no": label, "bin_score": round(plan.bin_score[label], 6),
                 })
     return table("frozen_codebook", "冻结历史编码表", labels, rows)
 

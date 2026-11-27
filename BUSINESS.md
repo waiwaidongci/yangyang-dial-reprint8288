@@ -33,6 +33,14 @@ DP-P01-01,DP-P01,pending,DP-N72,INK-RED,
 
 平滑权重 `smoothing` 默认 8，范围 1 至 50。权重增大时，有历史记录的类别更接近参考返印率，件数少的类别受影响更明显。`review_threshold` 默认 0.50，范围 0 至 1，只影响已见类别的交班安排。少量留出批次、类别回退和批次间工艺差异都会影响误差。两类编码分别反映历史关联。用同一份留出反复选权重会使对照偏乐观，选定权重后可用后续独立批次再核查。首次出现的类别仍需现场核对，印刷班确认后方可转入后续历史台账。
 
+## 四档冻结分档与交班发册
+
+- 印刷班最多使用四档。印版和油墨各自按冻结平滑编码（原始分数，不做展示舍入）由小到大一起升序分档，分数相同的类别必须同档。每档档分取该档类别按历史件数加权的平均分数，分档边界以全部历史类别的总加权平方误差最小为准；独立分值不足四个时允许少于四档。
+- 待检件按档分参与优先复核判断：历史未见类别（无档号、无档分）仍排在最前，其余件沿用“印版编码降序、记录号升序”，达到复核线的优先复核、其余常规抽检，结论口径不变。待检名单、冻结编码表和分档表同时给出每个类别的档号与档分，历史未见类别对应栏位留空。
+- 交班以“交班窗口（shift）”为单位，由复核负责人开始和结束，同一时刻只有一个进行中的窗口。负责人对运行执行发册后，该册待检名单中出现过的历史类别，其档号按类别（印版、油墨分别处理）保留到交班结束；未见类别不锁档，待印刷班现场确认。
+- 两册可并发复核。后到的册必须按先发册锁定的档号重新分档：锁定类别仍须出现在本册历史中，且锁定档号与本册编码升序一致、可在四档内容纳；满足时在锁定约束下重新求加权平方误差最小的分档，有解才发册，无解返回 409 且不改动任何锁。重试发册不会重复发册，始终返回同一本册。
+- 发册时把名单、冻结编码表和分档表按当时的档号、档分整体快照。复核通过后的下载沿用发册快照中的档号和档分；误差对照等其余表仍取运行结果。登记复核结论前必须先完成发册，每个运行仍只可复核一次。
+
 ## 交班验收剧本
 
 从项目所在批次根目录 `batch-20261125-yangyang` 运行以下命令。每步也可将表中测试名追加到命令末尾单独复查。
@@ -40,6 +48,8 @@ DP-P01-01,DP-P01,pending,DP-N72,INK-RED,
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=projects/yangyang-dial-reprint/backend \
   python3.11 test-artifacts/yangyang-dial-reprint/tests/domain_checks.py -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=projects/yangyang-dial-reprint/backend \
+  python3.11 test-artifacts/yangyang-dial-reprint/tests/workflow_checks.py -v
 ```
 
 | 时刻 | 操作与核对项 | 可单独运行的测试 |
@@ -50,6 +60,8 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=projects/yangyang-dial-reprint/backend \
 | 08:42 | 核对冻结全量历史返印率 `0.379630`。留出和待检中出现的 `DP-N72`、`INK-GRY` 继续回退；修改留出标签后，编码表与待检名单保持原值。 | `DomainChecks.test_frozen_transforms_use_training_only_and_ignore_held_out_labels` |
 | 08:46 | 看 40 件留出对照，历史均值 `0.234396`、印版 `0.203046`、油墨 `0.232678`。逐批检查，印版在 `DP-V02` 和 `DP-V04` 的误差高于该批的历史均值。 | `DomainChecks.test_holdout_comparison_is_paired_and_aggregated_per_batch` |
 | 08:51 | 把平滑权重从 8 调到 30，冻结表的 `DP-R08` 从 `0.448560` 收缩到 `0.399642`。恢复权重 8，把复核线从 0.50 调到 1.00，优先处理从 15 件变成 5 件，留出误差原值可复核。 | `DomainChecks.test_smoothing_and_threshold_have_separate_effects` |
-| 09:00 | 将首件复核名单交给印刷班，默认设置下确认 24 行按复核顺序导出，前 5 件查新类别。检查 5 张结果表的表头、行数和字段值可经 CSV 往返。 | `DomainChecks.test_tables_export_with_stable_scalar_columns` |
+| 08:55 | 核对四档分档：印版 4 档、油墨 4 档，同分同档，档分等于档内按历史件数加权的均值，分档总加权平方误差与穷举一致。 | `BinningChecks.test_demo_plans_use_four_tiers_and_minimize_weighted_sse` |
+| 08:57 | 开始交班，对第一册发册并核对锁定档号；第二册在锁档下重算并沿用先发档号，制造倒序锁档时应拒绝发册且锁不变。 | `WorkflowChecks.test_second_book_reuses_first_book_bin_numbers`、`WorkflowChecks.test_infeasible_lock_refuses_second_dispatch_without_changing_locks` |
+| 09:00 | 将首件复核名单交给印刷班，默认设置下确认 24 行按复核顺序导出，前 5 件查新类别。检查 6 张结果表（含冻结四档分档表）的表头、行数和字段值可经 CSV 往返。 | `AnalyzeIntegrationChecks.test_analyze_keeps_holdout_conclusions_and_adds_bins`、`AnalyzeIntegrationChecks.test_pending_unseen_categories_have_no_bin_and_still_lead_queue` |
 
 本地记录来自 Python 3.11 领域检查和默认演示数据试算。

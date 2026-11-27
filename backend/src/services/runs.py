@@ -7,6 +7,7 @@ from src.constants.workflow import Decision, Role, RunStatus
 from src.domain.project import SPEC
 from src.models.review import Review
 from src.models.run import Run
+from src.models.shift import Dispatch
 from src.services.catalog import get_dataset
 from src.services.execution import calculate
 from src.utils.time import utc_stamp
@@ -66,6 +67,10 @@ def export_table(session, run_id, key, actor):
     run, review = get_run(session, run_id, actor)
     if review is None or review.decision != Decision.APPROVED:
         raise HTTPException(409, '复核通过后可下载正式 CSV')
+    dispatch = session.get(Dispatch, run_id)
+    if dispatch is not None and key in dispatch.snapshot['tables']:
+        # Downloads keep the bin numbers and bin scores frozen when the book was issued.
+        return dispatch.snapshot['tables'][key]
     for table in run.result['tables']:
         if table['key'] == key:
             return table
